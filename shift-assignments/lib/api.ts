@@ -347,6 +347,7 @@ export async function resetAllCompletions(): Promise<{ deleted: number }> {
 export type ReviewerProgress = {
   email: string;
   name: string;
+  color?: string | null;
   total: number;
   completed: number;
   pending: number;

@@ -5186,6 +5186,7 @@ def api_shifts_overview():
         reviewers_out.append({
             "email": email,
             "name": (roster.get(email) or {}).get("name", ""),
+            "color": (roster.get(email) or {}).get("color"),
             "total": total,
             "completed": completed,
             "pending": total - completed,

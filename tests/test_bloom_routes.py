@@ -1909,6 +1909,7 @@ def test_overview_returns_per_reviewer_progress(client, monkeypatch):
     assert sam == {
         "email": "sam@storesight.com",
         "name": "Sam",
+        "color": None,
         "total": 3,
         "completed": 2,
         "pending": 1,

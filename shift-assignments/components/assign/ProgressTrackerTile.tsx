@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getShiftOverview, getShiftJobs, getLeaderboard, type ReviewerJobs, type ShiftJob, type Leaderboard } from "@/lib/api";
+import { getShiftOverview, getLeaderboard, type ReviewerProgress, type Leaderboard } from "@/lib/api";
 import { reviewerColor } from "@/lib/types";
 import { Podium } from "@/components/leaderboard/Podium";
 
@@ -20,13 +20,10 @@ export function ProgressTrackerTile({ expanded = false, onToggle, onClick, disab
   const [data, setData] = useState<{ completed: number; total: number; pct: number } | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Per-reviewer job breakdown, loaded lazily the first time the tile is expanded.
-  const [reviewers, setReviewers] = useState<ReviewerJobs[] | null>(null);
-  const [jobsLoading, setJobsLoading] = useState(false);
-  const [jobsError, setJobsError] = useState<string | null>(null);
-
-  // Filter for the expanded job list: show all jobs, only pending, or only done.
-  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "done">("all");
+  // Per-reviewer done/total, from the same overview the header reads. The
+  // expanded panel used to list every job each reviewer held, finished ones
+  // included — 70+ rows a person. Job-level detail lives on Team Assignments.
+  const [reviewers, setReviewers] = useState<ReviewerProgress[] | null>(null);
 
   // Weekly leaderboard top-5, loaded lazily alongside the expanded view.
   const [leaders, setLeaders] = useState<Leaderboard | null>(null);
@@ -44,6 +41,7 @@ export function ProgressTrackerTile({ expanded = false, onToggle, onClick, disab
         const completed = overview.reviewers.reduce((sum, r) => sum + r.completed, 0);
         const pct = total === 0 ? 0 : Math.round((completed / total) * 100);
         setData({ completed, total, pct });
+        setReviewers(overview.reviewers);
       } catch {
         setData(null);
       } finally {
@@ -52,31 +50,6 @@ export function ProgressTrackerTile({ expanded = false, onToggle, onClick, disab
     };
     void load();
   }, []);
-
-  // Collapsing clears a failed load, so opening the tile again retries it.
-  useEffect(() => {
-    if (!expanded) setJobsError(null);
-  }, [expanded]);
-
-  useEffect(() => {
-    // Not after an error: the failed load left `reviewers` null and flipped
-    // jobsLoading back, which re-ran this effect at once — a tight loop of
-    // /api/shifts/jobs calls eating the shared 60/min rate limit.
-    if (!expandable || !expanded || reviewers !== null || jobsLoading || jobsError) return;
-    const loadJobs = async () => {
-      setJobsLoading(true);
-      setJobsError(null);
-      try {
-        const j = await getShiftJobs();
-        setReviewers(j.jobs_by_reviewer);
-      } catch (e) {
-        setJobsError(e instanceof Error ? e.message : "Failed to load team jobs");
-      } finally {
-        setJobsLoading(false);
-      }
-    };
-    void loadJobs();
-  }, [expandable, expanded, reviewers, jobsLoading, jobsError]);
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-storesight-border bg-gradient-to-br from-storesight-sky/40 to-storesight-accent/15 transition hover:border-storesight-accent/60 dark:border-storesight-border-dark dark:from-storesight-accent/20 dark:to-storesight-primary/10">
@@ -216,70 +189,29 @@ export function ProgressTrackerTile({ expanded = false, onToggle, onClick, disab
               </div>
             </div>
           )}
-          {jobsLoading && (
-            <p className="text-sm text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
-              Loading team jobs…
-            </p>
-          )}
-          {jobsError && (
-            <p className="text-sm text-storesight-hot-pink">{jobsError}</p>
-          )}
-          {!jobsLoading && !jobsError && reviewers && reviewers.length === 0 && (
+          {reviewers && reviewers.length === 0 && (
             <p className="text-sm text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
               No jobs assigned in the current shift.
             </p>
           )}
-          {!jobsLoading && !jobsError && reviewers && reviewers.length > 0 && (
+          {reviewers && reviewers.length > 0 && (
             <>
-              {/* Status filter toggle */}
-              <div className="mb-4 inline-flex rounded-lg border border-storesight-border p-0.5 dark:border-storesight-border-dark">
-                {(["all", "pending", "done"] as const).map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setStatusFilter(opt)}
-                    className={`rounded-md px-3 py-1 text-xs font-medium capitalize transition ${
-                      statusFilter === opt
-                        ? "bg-storesight-accent/20 text-storesight-primary dark:bg-storesight-accent/30 dark:text-storesight-accent-light"
-                        : "text-storesight-ink-muted hover:text-storesight-ink dark:text-storesight-ink-muted-dark dark:hover:text-storesight-ink-dark"
-                    }`}
-                  >
-                    {opt}
-                  </button>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-medium uppercase tracking-wide text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
+                  Current shift
+                </span>
+                <Link
+                  href="/team-assignments"
+                  className="text-xs font-medium text-storesight-primary hover:underline dark:text-storesight-accent-light"
+                >
+                  Job details →
+                </Link>
+              </div>
+              <ul className="divide-y divide-storesight-border rounded-lg border border-storesight-border bg-storesight-surface/50 dark:divide-storesight-border-dark dark:border-storesight-border-dark dark:bg-storesight-surface-dark/50">
+                {reviewers.map((r) => (
+                  <ReviewerRow key={r.email} r={r} />
                 ))}
-              </div>
-
-              <div className="space-y-4">
-                {reviewers.map((r) => {
-                  const done = r.jobs.filter((j) => j.completed).length;
-                  const shownJobs = r.jobs.filter((j) =>
-                    statusFilter === "all" ? true : statusFilter === "done" ? j.completed : !j.completed,
-                  );
-                  return (
-                    <div key={r.email}>
-                      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-storesight-ink dark:text-storesight-ink-dark">
-                          {r.name || r.email}
-                        </span>
-                        <span className="shrink-0 text-xs text-storesight-ink-muted tabular-nums dark:text-storesight-ink-muted-dark">
-                          {done}/{r.jobs.length} done
-                        </span>
-                      </div>
-                      {shownJobs.length === 0 ? (
-                        <p className="text-xs text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
-                          {r.jobs.length === 0 ? "No jobs." : `No ${statusFilter} jobs.`}
-                        </p>
-                      ) : (
-                        <ul className="divide-y divide-storesight-border rounded-lg border border-storesight-border bg-storesight-surface/50 dark:divide-storesight-border-dark dark:border-storesight-border-dark dark:bg-storesight-surface-dark/50">
-                          {shownJobs.map((job) => (
-                            <JobRow key={`${r.email}-${job.id}`} job={job} />
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              </ul>
             </>
           )}
         </div>
@@ -288,48 +220,39 @@ export function ProgressTrackerTile({ expanded = false, onToggle, onClick, disab
   );
 }
 
-function JobRow({ job }: { job: ShiftJob }) {
-  const meta = getPriorityMeta(job.priority);
+function ReviewerRow({ r }: { r: ReviewerProgress }) {
+  const c = reviewerColor({ color: r.color ?? undefined, email: r.email });
+  const pct = r.total === 0 ? 0 : Math.round((r.completed / r.total) * 100);
+  const finished = r.total > 0 && r.completed === r.total;
   return (
-    <li
-      className={`flex items-center justify-between gap-3 px-3 py-2 text-sm ${
-        job.completed ? "bg-emerald-50/30 dark:bg-emerald-400/5" : ""
-      }`}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${meta.tint} ${meta.text}`}>
-          {meta.label}
+    <li>
+      <Link
+        href="/team-assignments"
+        className="flex items-center gap-3 px-3 py-2.5 text-sm transition hover:bg-storesight-bg-tint/60 dark:hover:bg-storesight-surface-raised-dark/60"
+      >
+        <span className="w-20 shrink-0 truncate font-medium sm:w-40 text-storesight-ink dark:text-storesight-ink-dark">
+          {r.name || r.email}
         </span>
-        <span className="truncate text-storesight-ink dark:text-storesight-ink-dark">
-          {job.name || (job.projectId ? `Project ${job.projectId}` : job.id)}
+        <span className="h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-storesight-bg-tint dark:bg-storesight-surface-dark">
+          <span
+            className="block h-full rounded-full transition-all duration-500"
+            style={{ width: `${pct}%`, backgroundColor: c }}
+          />
         </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-3">
-        <span className="text-xs text-storesight-ink-muted tabular-nums dark:text-storesight-ink-muted-dark">
-          {job.unreviewedCount}
+        <span className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
+          {finished ? (
+            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+              ✓<span className="hidden sm:inline"> All</span> {r.total}
+              <span className="hidden sm:inline"> done</span>
+            </span>
+          ) : (
+            <>
+              {r.completed}/{r.total}
+              <span className="hidden sm:inline"> done</span>
+            </>
+          )}
         </span>
-        {job.completed ? (
-          <span className="inline-flex items-center rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-            ✓ Done
-          </span>
-        ) : (
-          <span className="inline-flex items-center rounded-full bg-storesight-bg-tint px-2 py-0.5 text-[10px] font-semibold text-storesight-primary dark:bg-storesight-accent/25 dark:text-storesight-accent-light">
-            Pending
-          </span>
-        )}
-      </div>
+      </Link>
     </li>
   );
-}
-
-function getPriorityMeta(priority: number | null) {
-  const PRIORITY_META: Record<number, { label: string; tint: string; text: string }> = {
-    1: { label: "P1", tint: "bg-[#FF4D4D]/15", text: "text-[#FF4D4D]" },
-    2: { label: "P2", tint: "bg-[#FFA500]/15", text: "text-[#FFA500]" },
-    3: { label: "P3", tint: "bg-[#3B82F6]/15", text: "text-[#3B82F6]" },
-  };
-  if (!priority || priority < 1 || priority > 3) {
-    return { label: `P${priority ?? "?"}`, tint: "bg-storesight-bg-tint", text: "text-storesight-primary" };
-  }
-  return PRIORITY_META[priority];
 }
