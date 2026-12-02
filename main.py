@@ -5256,8 +5256,15 @@ def api_shifts_jobs():
             str(j.get("jobId")): int(j.get("unreviewedCount") or 0)
             for j in feed if j.get("jobId")
         }
+        # Who FieldAgent says is in review on each job, so the admin view can
+        # show the same eye My Tasks does — what each reviewer is on right now.
+        reviewing_by_job = {
+            str(j.get("jobId")): (j.get("extras") or {}).get("activeReviewerNames") or []
+            for j in feed if j.get("jobId")
+        }
     except Exception:  # noqa: BLE001 — overlay is best-effort
         live_by_job = None
+        reviewing_by_job = {}
     # An empty feed (transient upstream blip) must NOT mark every job done —
     # treat "no data" as no overlay rather than "everything reviewed".
     if not live_by_job:
@@ -5297,6 +5304,8 @@ def api_shifts_jobs():
                 "oldestSubmission": r.get("oldestSubmission", ""),
                 "groupIds": r.get("groupIds", []),
                 "splitWith": _split_sharers(r),
+                "inReview": (not completed) and any(
+                    _fa_name_is(n, email) for n in reviewing_by_job.get(jid) or []),
             })
         info = roster.get(email) or {}
         jobs_by_reviewer.append({

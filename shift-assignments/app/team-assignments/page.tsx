@@ -10,6 +10,7 @@ import { CheckoffsPanel } from "@/components/assign/CheckoffsPanel";
 import { useUser } from "@/lib/useUser";
 import { reviewerColor } from "@/lib/types";
 import { COLLECTION_REVIEW_URL } from "@/lib/reviewLink";
+import { InReviewEye } from "@/components/assign/InReviewEye";
 
 const PRIORITY_META: Record<number, { label: string; tint: string; text: string }> = {
   1: { label: "P1", tint: "bg-[#FF4D4D]/15", text: "text-[#FF4D4D]" },
@@ -633,6 +634,7 @@ export default function TeamAssignmentsPage() {
                                   </div>
                                   <div className="flex items-center gap-4 shrink-0">
                                     <span className="text-right font-medium text-storesight-ink dark:text-storesight-ink-dark tabular-nums">
+                                      {job.inReview && !job.completed && <InReviewEye who={reviewer.name || reviewer.email} />}
                                       {(job.splitWith?.length ?? 0) > 1 && (
                                         <span
                                           title={`Split JID — shared by ${job.splitWith!.join(", ")}`}
@@ -771,6 +773,7 @@ export default function TeamAssignmentsPage() {
                             </div>
                           </td>
                           <td className="px-4 py-3 text-right font-medium text-storesight-ink dark:text-storesight-ink-dark">
+                            {job.inReview && !job.completed && <InReviewEye who={job.reviewerName} />}
                             {(job.splitWith?.length ?? 0) > 1 && (
                               <span
                                 title={`Split JID — shared by ${job.splitWith!.join(", ")}`}

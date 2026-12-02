@@ -437,6 +437,8 @@ export type ShiftJob = {
   groupIds: string[];
   /** Emails sharing this job when it was split across reviewers; empty otherwise. */
   splitWith?: string[];
+  /** FieldAgent says this reviewer is in review on the job right now. */
+  inReview?: boolean;
 };
 
 export type ReviewerJobs = {

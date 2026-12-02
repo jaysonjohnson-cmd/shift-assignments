@@ -6,6 +6,7 @@ import { getShiftOverview, type ShiftOverview, getShiftJobs, type ShiftJobs, typ
 import { formatRelative } from "@/lib/relativeTime";
 import { useUser } from "@/lib/useUser";
 import { COLLECTION_REVIEW_URL } from "@/lib/reviewLink";
+import { InReviewEye } from "@/components/assign/InReviewEye";
 
 export function AssignmentsOverview({ onBack }: { onBack: () => void }) {
   const { role } = useUser();
@@ -311,6 +312,7 @@ export function AssignmentsOverview({ onBack }: { onBack: () => void }) {
                               </div>
                               <div className="flex items-center gap-4 shrink-0">
                                 <span className="text-right font-medium text-storesight-ink dark:text-storesight-ink-dark tabular-nums">
+                                  {job.inReview && !job.completed && <InReviewEye who={r.name || r.email} />}
                                   {(job.splitWith?.length ?? 0) > 1 && (
                                     <span
                                       title={`Split JID — shared by ${job.splitWith!.join(", ")}`}
