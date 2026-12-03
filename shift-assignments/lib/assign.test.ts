@@ -286,10 +286,10 @@ describe("evenDistribute", () => {
   });
 });
 
-describe("pins add on top of the count", () => {
-  // A reviewer's count comes from the unpinned pool; every JID in their pinned
-  // projects is extra. Pinning the 14-JID Costco project to a reviewer set to
-  // 15 gives them 29, not 15.
+describe("pins count toward the count", () => {
+  // A pinned project is part of the reviewer's number, not extra: pinning the
+  // 14-JID Costco project to a reviewer set to 20 gives them 20 (the 14 plus
+  // 6 from the pool), not 34.
   const pool = [
     ...Array.from({ length: 14 }, (_, i) => mockRow(`a${i}`, "1635268", `A${i}`, 1)),
     ...Array.from({ length: 30 }, (_, i) => mockRow(`b${i}`, `P-${i}`, `B${i}`, 2)),
@@ -301,21 +301,30 @@ describe("pins add on top of the count", () => {
     projectPins: pins,
   });
 
-  it("hands out the count plus the pinned project", () => {
-    const draft = draftWith({ r1: 15, r2: 5 }, { r1: ["1635268"] });
+  it("fills the rest of the count around the pinned project", () => {
+    const draft = draftWith({ r1: 20, r2: 5 }, { r1: ["1635268"] });
     const { assignments } = assignShift(pool, draft);
-    expect(assignments.r1).toHaveLength(29);
+    expect(assignments.r1).toHaveLength(20);
     expect(assignments.r1.filter((r) => r.projectId === "1635268")).toHaveLength(14);
     expect(assignments.r2).toHaveLength(5);
     expect(assignments.r2.some((r) => r.projectId === "1635268")).toBe(false);
   });
 
-  it("includes pins in the planned total, matching what's handed out", () => {
-    const draft = draftWith({ r1: 15, r2: 5 }, { r1: ["1635268"] });
+  it("keeps the planned total equal to the counts, matching what's handed out", () => {
+    const draft = draftWith({ r1: 20, r2: 5 }, { r1: ["1635268"] });
     const planned = plannedTotal(draft, pinnedCountsByReviewer(pool, draft));
-    expect(planned).toBe(34);
+    expect(planned).toBe(25);
     const { assignments } = assignShift(pool, draft);
     expect(assignments.r1.length + assignments.r2.length).toBe(planned);
+  });
+
+  it("gives the whole project when it's bigger than the count", () => {
+    // Projects never split, so a 10 with a 14-JID pin gets the 14 and no more.
+    const draft = draftWith({ r1: 10 }, { r1: ["1635268"] });
+    expect(plannedTotal(draft, pinnedCountsByReviewer(pool, draft))).toBe(14);
+    const r1 = assignShift(pool, draft).assignments.r1;
+    expect(r1).toHaveLength(14);
+    expect(r1.every((r) => r.projectId === "1635268")).toBe(true);
   });
 
   it("gives a zero-count slot just its pinned project", () => {

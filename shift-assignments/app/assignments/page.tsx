@@ -363,7 +363,8 @@ export default function AssignmentsPage() {
         result.assignments,
         reviewers,
         draft,
-        withSplitCounts(pinnedCountsByReviewer(poolWithDates, draft), splitJidCounts(poolWithDates, draft).byReviewer),
+        pinnedCountsByReviewer(poolWithDates, draft),
+        splitJidCounts(poolWithDates, draft).byReviewer,
       );
       setMode({
         kind: "summary",
@@ -607,16 +608,6 @@ function toEmailMap(
     });
     out[email] = [...(out[email] ?? []), ...stamped];
   }
-  return out;
-}
-
-/** Pinned JID counts plus split JIDs, per reviewer — everything on top of the count. */
-function withSplitCounts(
-  pinned: Record<string, number>,
-  split: Record<string, number>,
-): Record<string, number> {
-  const out = { ...pinned };
-  for (const [id, n] of Object.entries(split)) out[id] = (out[id] ?? 0) + n;
   return out;
 }
 

@@ -129,8 +129,10 @@ function urgencyScore(row: Row): number {
 /**
  * Walk `pool` using round-robin distribution (pool is assumed to be sorted
  * highest-priority first). Pinned projects are honored first: any row whose
- * `projectId` is pinned to a reviewer goes to that reviewer ON TOP OF the
- * slot's count — a slot of 15 with a 14-JID project pinned gets 29. The count
+ * `projectId` is pinned to a reviewer goes to that reviewer AS PART OF the
+ * slot's count — a slot of 20 with a 14-JID project pinned gets the 14 plus 6
+ * more. A pinned project bigger than the count still goes whole (projects are
+ * never split), so that slot gets just the project. The rest of the count
  * is then filled from the unpinned pool by cycling through reviewers, spreading tasks evenly rather than
  * frontloading early reviewers. Slots with empty reviewerId are dropped
  * (their would-be rows fall into leftover).
@@ -172,8 +174,8 @@ export function assignShift(pool: Row[], draft: ShiftDraft, prioritizeNew = fals
     dedupedPool.push(row);
   }
 
-  // Split jobs go to every reviewer sharing them, on top of their count like a
-  // pin, and leave the pool so nobody else is handed them. This is the one
+  // Split jobs go to every reviewer sharing them, on top of their count (unlike a
+  // pin, which counts toward it) and leave the pool so nobody else is handed them. This is the one
   // place a job deliberately lands on more than one reviewer — Collection
   // Review keeps the sharers off each other's responses.
   const splitByReviewer: Record<string, Row[]> = {};
@@ -217,9 +219,10 @@ export function assignShift(pool: Row[], draft: ShiftDraft, prioritizeNew = fals
   for (const slot of draft.slots) {
     if (!slot.reviewerId) continue;
     const pinned = pinnedByReviewer[slot.reviewerId] ?? [];
-    // Pins are extra work, not part of the count: the whole count still comes
-    // from the unpinned pool.
-    unpinnedNeeded[slot.reviewerId] = Math.max(0, Math.floor(slot.count));
+    // Pins count toward the slot's number: only what they leave of it comes
+    // from the unpinned pool. (They used to ride on top, so a 20 with a
+    // 14-JID project pinned came out as 34.)
+    unpinnedNeeded[slot.reviewerId] = Math.max(0, Math.floor(slot.count) - pinned.length);
     assignments[slot.reviewerId] = [...pinned, ...(splitByReviewer[slot.reviewerId] ?? [])];
   }
 
@@ -231,7 +234,7 @@ export function assignShift(pool: Row[], draft: ShiftDraft, prioritizeNew = fals
     // Calculate capacity weights for each reviewer (higher capacity = higher weight)
     const capacityWeights = new Map<string, number>();
     for (const slot of activeSlots) {
-      const capacity = Math.floor(slot.count) + (pinnedByReviewer[slot.reviewerId] ?? []).length;
+      const capacity = Math.max(Math.floor(slot.count), (pinnedByReviewer[slot.reviewerId] ?? []).length);
       capacityWeights.set(slot.reviewerId, capacity);
     }
 
@@ -570,13 +573,14 @@ export function splitJidCounts(
   return { jobs: seen.size, byReviewer };
 }
 
-/** What a slot actually receives: its count plus every JID in its pinned
- *  projects (pins add on top of the count, see assignShift). */
+/** What a slot actually receives: its count, which pinned JIDs are part of —
+ *  unless the pinned projects alone are bigger, since a project goes whole
+ *  (see assignShift). */
 export function effectiveSlotCount(
   slot: ReviewerSlot,
   pinnedJidCount: number,
 ): number {
-  return Math.max(0, Math.floor(slot.count)) + Math.max(0, pinnedJidCount);
+  return Math.max(Math.max(0, Math.floor(slot.count)), Math.max(0, pinnedJidCount));
 }
 
 /** Count of pinned JIDs available in `pool` for the given project ids. */

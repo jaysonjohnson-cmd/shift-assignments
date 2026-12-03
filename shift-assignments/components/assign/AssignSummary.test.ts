@@ -69,13 +69,24 @@ describe("summarizeShift", () => {
 });
 
 describe("summarizeShift with pinned projects", () => {
-  it("counts pinned JIDs as asked for on top of the slot count", () => {
-    // Slot of 5 with a 14-JID project pinned asked for 19, so 19 delivered is
-    // on target rather than "19 / 5".
-    const d = draft({ r1: 5 });
-    const rows = Array.from({ length: 19 }, (_, i) => row(String(i)));
+  it("counts pinned JIDs as part of the slot count", () => {
+    // Slot of 20 with a 14-JID project pinned asked for 20, not 34.
+    const d = draft({ r1: 20 });
+    const rows = Array.from({ length: 20 }, (_, i) => row(String(i)));
     const lines = summarizeShift("Shift", { r1: rows }, reviewers, d, { r1: 14 });
-    expect(lines[0].requested).toBe(19);
+    expect(lines[0].requested).toBe(20);
+  });
+
+  it("asks for the whole pinned project when it's bigger than the count", () => {
+    const d = draft({ r1: 5 });
+    const lines = summarizeShift("Shift", { r1: [] }, reviewers, d, { r1: 14 });
+    expect(lines[0].requested).toBe(14);
+  });
+
+  it("adds split JIDs on top of the count", () => {
+    const d = draft({ r1: 20 });
+    const lines = summarizeShift("Shift", { r1: [] }, reviewers, d, { r1: 14 }, { r1: 1 });
+    expect(lines[0].requested).toBe(21);
   });
 });
 

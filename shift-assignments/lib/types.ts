@@ -110,7 +110,7 @@ export type ShiftDraft = {
   /**
    * Jobs split across several reviewers. Keyed by job key (jobId, else id) →
    * the reviewerIds sharing it. Each sharer gets the job on top of their count,
-   * like a pin; Collection Review keeps them off each other's responses.
+   * unlike a pin, which counts toward it; Collection Review keeps them off each other's responses.
    */
   jobSplits?: Record<string, string[]>;
 };

@@ -187,7 +187,7 @@ export function ShiftComposer({
   };
 
   const setTotalTarget = (raw: number) => {
-    const clamped = Math.min(Math.max(0, Math.floor(raw)), unpinnedPool);
+    const clamped = Math.min(Math.max(0, Math.floor(raw)), assignablePool);
     commit({
       totalTarget: clamped,
       slots: evenDistribute(draft.slots, clamped),
@@ -196,7 +196,7 @@ export function ShiftComposer({
 
   const toggleAssignAll = () => {
     const nextAll = !draft.assignAll;
-    const target = nextAll ? unpinnedPool : Math.min(draft.totalTarget, unpinnedPool);
+    const target = nextAll ? assignablePool : Math.min(draft.totalTarget, assignablePool);
     commit({
       assignAll: nextAll,
       totalTarget: target,
@@ -234,7 +234,7 @@ export function ShiftComposer({
     return out;
   }, [draft.projectPins, poolRows, projectById]);
 
-  // Split JIDs ride on top of each sharer's count like pins, but leave the pool
+  // Split JIDs ride on top of each sharer's count (pins count toward it), and leave the pool
   // once — a job shared three ways is still one job.
   const splitCounts = useMemo(
     () => splitJidCounts(poolRows ?? [], draft),
@@ -243,23 +243,22 @@ export function ShiftComposer({
 
   const planned = plannedTotal(draft, pinnedJidCountByReviewer) + splitCounts.jobs;
   const overflow = Math.max(0, pool - planned);
-  // Pinned and split JIDs are handed out on top of the counts, so the counts
-  // can only be filled from what's left once they're taken out.
-  const pinnedTotal = Object.values(pinnedJidCountByReviewer).reduce((a, n) => a + n, 0);
-  const unpinnedPool = Math.max(0, pool - pinnedTotal - splitCounts.jobs);
+  // Pinned JIDs are part of the counts; split JIDs ride on top of them, so
+  // the counts can only be filled from what's left once splits are out.
+  const assignablePool = Math.max(0, pool - splitCounts.jobs);
 
   // Keep totalTarget bound to the unpinned pool when "Assign All" is on.
   useEffect(() => {
-    if (draft.assignAll && draft.totalTarget !== unpinnedPool) {
+    if (draft.assignAll && draft.totalTarget !== assignablePool) {
       const next: ShiftDraft = {
         ...draft,
-        totalTarget: unpinnedPool,
-        slots: evenDistribute(draft.slots, unpinnedPool),
+        totalTarget: assignablePool,
+        slots: evenDistribute(draft.slots, assignablePool),
       };
       onChange(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unpinnedPool, draft.assignAll]);
+  }, [assignablePool, draft.assignAll]);
 
   return (
     <section className="rounded-2xl border border-storesight-border bg-white/90 p-5 shadow-[0_1px_0_0_rgba(78,51,156,0.04),0_6px_24px_-12px_rgba(78,51,156,0.18)] dark:border-storesight-border-dark dark:bg-storesight-surface-dark/80">
@@ -289,7 +288,7 @@ export function ShiftComposer({
           <input
             type="number"
             min={0}
-            max={unpinnedPool}
+            max={assignablePool}
             value={draft.totalTarget || ""}
             placeholder=""
             disabled={draft.assignAll}
@@ -364,9 +363,13 @@ export function ShiftComposer({
                   {pinnedCount > 0 && (
                     <span
                       className="rounded-full border border-storesight-accent/50 bg-storesight-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-storesight-primary dark:text-storesight-accent-light"
-                      title={`${slot.count} from the count + ${pinnedCount} pinned JIDs`}
+                      title={
+                        pinnedCount > slot.count
+                          ? `The pinned projects alone are ${pinnedCount} JIDs, more than the count of ${slot.count}; a project goes whole`
+                          : `${pinnedCount} of the ${slot.count} are pinned JIDs; the other ${slot.count - pinnedCount} come from the pool`
+                      }
                     >
-                      +{pinnedCount} pinned{splitCount > 0 ? "" : ` = ${slotTotal}`}
+                      {pinnedCount} pinned{pinnedCount > slot.count ? ` (over ${slot.count})` : ` of ${slot.count}`}
                     </span>
                   )}
                   {splitCount > 0 && (

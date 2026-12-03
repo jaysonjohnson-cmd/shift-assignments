@@ -23,7 +23,7 @@ const NONE: ProjectAvailability = { available: 0, heldBy: [], doneBy: [] };
  * Per-shift, searchable project picker. Lets the admin multi-select projects
  * and mass-assign them to one of the shift's reviewers. Pinned projects
  * appear as chips under the reviewer's slot (rendered in ShiftComposer) and
- * their JIDs are added on top of the reviewer's count.
+ * their JIDs count toward the reviewer's count.
  */
 export function ProjectAssignmentPanel({
   draft,
@@ -136,8 +136,7 @@ export function ProjectAssignmentPanel({
             Assign projects
           </h3>
           <p className="text-[11px] text-storesight-ink-muted dark:text-storesight-ink-muted-dark">
-            Pinned projects go to the chosen reviewer on top of their
-            count.
+            Pinned projects count toward the chosen reviewer&apos;s total.
           </p>
         </div>
         <div className="flex items-center gap-2">

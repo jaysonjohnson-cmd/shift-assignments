@@ -131,14 +131,19 @@ export function summarizeShift(
   assignments: Record<string, Row[]>,
   reviewers: Reviewer[],
   draft?: ShiftDraft,
-  /** Pinned JIDs per reviewer, which are asked for on top of the slot count. */
+  /** Pinned JIDs per reviewer, part of the slot count (or the whole ask when bigger). */
   pinnedCounts: Record<string, number> = {},
+  /** Split JIDs per reviewer, which are on top of the slot count. */
+  splitCounts: Record<string, number> = {},
 ): SummaryLine[] {
   const reviewerById = new Map(reviewers.map((r) => [r.id, r]));
   const requestedById = new Map(
     (draft?.slots ?? [])
       .filter((s) => s.reviewerId)
-      .map((s) => [s.reviewerId, effectiveSlotCount(s, pinnedCounts[s.reviewerId] ?? 0)] as const),
+      .map((s) => [
+        s.reviewerId,
+        effectiveSlotCount(s, pinnedCounts[s.reviewerId] ?? 0) + (splitCounts[s.reviewerId] ?? 0),
+      ] as const),
   );
   const lines: SummaryLine[] = [];
   for (const [reviewerId, rows] of Object.entries(assignments)) {
