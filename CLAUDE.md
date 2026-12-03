@@ -258,10 +258,22 @@ and writes nothing, so the Cloud Scheduler jobs can safely exist before you turn
 them on.
 
 - "Automatic shift assignment" → `POST /api/shifts/auto-publish`
-- "Clear shifts at end of day" → `POST /api/shifts/auto-clear`, 5:30 PM Central
-  daily. Runs every day, not weekdays only: a Friday shift would otherwise sit
-  until Monday. Note this is a *hard* clear at 5:30 PM; the day-boundary expiry
-  below is a separate, always-on safety net.
+- "Clear shifts at end of day" → ends any shift published before 5:30 PM
+  Central, every day. Note this is a *hard* clear at 5:30 PM; the day-boundary
+  expiry below is a separate, always-on safety net.
+
+**Cloud Scheduler isn't enabled in storesight-internal-tools** (found
+2026-12-02: `gcloud scheduler jobs list` says SERVICE_DISABLED), so none of the
+jobs `setup-scheduler.sh` describes exist, and the 5:30 clear never ran. The
+app now does the clear itself (`_end_of_day_clear_check`, kicked off by the
+`_maybe_end_day_shift` before_request hook at most once a minute per
+instance, on a background thread): the first signed-in request after 5:30 PM
+ends a shift published before 5:30. One published after 5:30 is left until the
+next day's cutoff; an unparseable timestamp is never cleared. If nobody opens
+the app that evening, the next morning's first request ends it. It's off under
+`LOCAL_DEV`, since a local server writes to production Storage. Like the
+scheduler's clear, it doesn't DM. `POST /api/shifts/auto-clear` still exists
+for when the scheduler is set up; timed auto-publish has no in-app fallback.
 
 **The schedule.** `bash setup-scheduler.sh` creates one Cloud Scheduler job per
 shift time, and is idempotent — re-run it after changing a time. Shift times live

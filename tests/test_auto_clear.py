@@ -165,3 +165,110 @@ def test_the_scheduler_identity_can_clear_without_being_an_admin(
     resp = client.post("/api/shifts/auto-clear")
     assert resp.status_code == 200
     assert "snap-1" in shift
+
+
+# --- The in-app end-of-day clear ---------------------------------------------
+# Cloud Scheduler was never enabled in the project, so the 5:30 PM job never
+# existed. The app ends the shift itself on the first request after 5:30.
+
+_CT = ZoneInfo("America/Chicago")
+
+
+def _at(hour, minute=0, days_ago=0):
+    day = datetime.datetime.now(_CT).date() - datetime.timedelta(days=days_ago)
+    return datetime.datetime.combine(day, datetime.time(hour, minute), tzinfo=_CT)
+
+
+def _publish_at(monkeypatch, when):
+    snap = {"id": "snap-1", "data": {"kind": "shift_snapshot",
+                                     "published_at": when.astimezone(datetime.timezone.utc).isoformat()}}
+    rows = [{"id": "rs-sam", "data": {"kind": "reviewer_shift", "shift_snapshot_id": "snap-1",
+                                      "reviewer_email": "sam@x.com", "rows": [{"jobId": "a"}]}}]
+    monkeypatch.setattr(roles, "list_docs_by_kind", lambda kind, force=False: {
+        "shift_snapshot": [snap], "reviewer_shift": rows}.get(kind, []))
+
+
+def test_eod_clears_a_shift_published_before_530(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(16, 2))
+    assert main._end_of_day_clear_check(now=_at(17, 31)) == "snap-1"
+    assert set(shift) == {"rs-sam", "snap-1"}
+
+
+def test_eod_waits_until_530(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(16, 2))
+    assert main._end_of_day_clear_check(now=_at(17, 29)) is None
+    assert shift == []
+
+
+def test_eod_does_nothing_while_the_switch_is_off(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: False)
+    _publish_at(monkeypatch, _at(16, 2))
+    assert main._end_of_day_clear_check(now=_at(18)) is None
+    assert shift == []
+
+
+def test_eod_leaves_a_shift_published_after_530(monkeypatch, shift):
+    """Publishing in the evening is deliberate; it lasts until the next cutoff."""
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(18))
+    assert main._end_of_day_clear_check(now=_at(19)) is None
+    assert shift == []
+
+
+def test_eod_ends_yesterdays_shift_the_next_morning(monkeypatch, shift):
+    """Nobody opened the app that evening: the next request still ends it."""
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(16, 2, days_ago=1))
+    assert main._end_of_day_clear_check(now=_at(8, 30)) == "snap-1"
+
+
+def test_eod_leaves_this_mornings_shift_alone(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(8))
+    assert main._end_of_day_clear_check(now=_at(9)) is None
+    assert shift == []
+
+
+def test_eod_leaves_an_unparseable_timestamp_alone(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    snap = {"id": "snap-1", "data": {"kind": "shift_snapshot", "published_at": "garbage"}}
+    rows = [{"id": "rs-sam", "data": {"kind": "reviewer_shift", "shift_snapshot_id": "snap-1",
+                                      "rows": [{"jobId": "a"}]}}]
+    monkeypatch.setattr(roles, "list_docs_by_kind", lambda kind, force=False: {
+        "shift_snapshot": [snap], "reviewer_shift": rows}.get(kind, []))
+    assert main._end_of_day_clear_check(now=_at(18)) is None
+    assert shift == []
+
+
+def test_eod_never_raises(monkeypatch, shift):
+    monkeypatch.setattr(main, "_get_auto_clear_enabled", lambda force=False: True)
+    _publish_at(monkeypatch, _at(16))
+
+    def boom(_):
+        raise RuntimeError("storage down")
+    monkeypatch.setattr(main, "_end_shift", boom)
+    assert main._end_of_day_clear_check(now=_at(18)) is None
+
+
+def test_eod_hook_is_off_for_local_dev(client, monkeypatch):
+    """A local server uses the dev token on production Storage."""
+    ran = []
+    monkeypatch.setattr(main, "_end_of_day_clear_check", lambda now=None: ran.append(1))
+    monkeypatch.setattr(main, "_eod_next_check", [0.0])
+    assert main.LOCAL_DEV
+    client.get("/api/me")
+    assert ran == []
+
+
+def test_eod_hook_runs_once_a_minute(client, monkeypatch):
+    ran = []
+    monkeypatch.setattr(main, "LOCAL_DEV", False)
+    monkeypatch.setattr(main, "_end_of_day_clear_check", lambda now=None: ran.append(1))
+    monkeypatch.setattr(main, "_eod_next_check", [0.0])
+    with app.test_request_context("/api/me"):
+        main.g.user = {"email": "a@x.com"}
+        main._maybe_end_day_shift()
+        main._maybe_end_day_shift()
+    assert ran == [1]

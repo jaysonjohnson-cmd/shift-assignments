@@ -1596,6 +1596,91 @@ def _run_in_background(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
+# --- End-of-day clear, run from inside the app --------------------------------
+# "Clear shifts at end of day" was built for a Cloud Scheduler job hitting
+# /api/shifts/auto-clear at 5:30 PM, but the Cloud Scheduler API has never been
+# enabled in storesight-internal-tools, so that job doesn't exist and the clear
+# never ran (found 2026-12-02: the switch was on, a 4 PM shift was still up at
+# 11:30 PM). So the app does it itself: the first signed-in request after
+# 5:30 PM Central ends any shift published before then, on a background thread.
+# If nobody opens the app that evening it waits for the next request; the
+# day-boundary expiry already hides it from reads meanwhile.
+_EOD_CLEAR_AT = datetime.time(17, 30)
+_EOD_CHECK_INTERVAL = 60.0  # seconds between checks on one instance
+_eod_clear_lock = threading.Lock()
+_eod_next_check = [0.0]  # time.monotonic() before which requests skip the check
+
+
+def _eod_cutoff(now):
+    """The most recent 5:30 PM Central at or before `now` (an aware datetime)."""
+    now = now.astimezone(_SHIFT_TZ)
+    today = datetime.datetime.combine(now.date(), _EOD_CLEAR_AT, tzinfo=_SHIFT_TZ)
+    if now >= today:
+        return today
+    yesterday = now.date() - datetime.timedelta(days=1)
+    return datetime.datetime.combine(yesterday, _EOD_CLEAR_AT, tzinfo=_SHIFT_TZ)
+
+
+def _end_of_day_clear_check(now=None):
+    """End the current shift if it was published before the latest 5:30 PM
+    cutoff and the switch is on. Returns the cleared snapshot id, else None.
+
+    A shift published after 5:30 is left alone until the next day's cutoff:
+    someone publishing in the evening means it. A timestamp that won't parse
+    is left alone too — clearing a live shift is the worse mistake. Never
+    raises; a failed run is retried by the next check.
+    """
+    if not _eod_clear_lock.acquire(blocking=False):
+        return None  # another request on this instance is already on it
+    try:
+        if not _get_auto_clear_enabled():
+            return None
+        cutoff = _eod_cutoff(now or datetime.datetime.now(_SHIFT_TZ))
+        snap_id, data = _latest_snapshot(include_stale=True)
+        published = _parse_iso_utc((data or {}).get("published_at")) if snap_id else None
+        if published is None or published >= cutoff:
+            return None
+        # The warm cache can be behind (or another instance may have cleared
+        # and someone republished). Confirm against Storage before deleting.
+        snap_id2, _ = _latest_snapshot(include_stale=True, strict=True)
+        if snap_id2 != snap_id:
+            return None
+        cleared_rows, cleared_completions = _end_shift(snap_id)
+        roles.invalidate_doc_cache(
+            "shift_snapshot", "reviewer_shift", "completion", "shift_closeout")
+        logging.info(
+            "end-of-day clear: snapshot=%s published=%s rows=%d completions=%d",
+            snap_id, published.isoformat(), cleared_rows, cleared_completions)
+        return snap_id
+    except Exception as exc:  # noqa: BLE001 — retried on the next check
+        roles.invalidate_doc_cache(
+            "shift_snapshot", "reviewer_shift", "completion", "shift_closeout")
+        logging.warning("end-of-day clear failed, shift kept: %s", exc)
+        return None
+    finally:
+        _eod_clear_lock.release()
+
+
+@app.before_request
+def _maybe_end_day_shift():
+    """Kick off the end-of-day check at most once a minute per instance.
+
+    Registered after require_auth, so it only runs for requests that passed
+    auth. Skipped under LOCAL_DEV: a local server uses the dev token against
+    production Storage and must not end the team's shift.
+    """
+    if LOCAL_DEV or request.path in ("/health", "/version") or not getattr(g, "user", None):
+        return None
+    now = time.monotonic()
+    if now < _eod_next_check[0]:
+        return None
+    _eod_next_check[0] = now + _EOD_CHECK_INTERVAL
+    # Runs before 5:30 too: the cutoff is then yesterday's, so a shift left
+    # up overnight (nobody opened the app that evening) still gets ended.
+    _run_in_background(_end_of_day_clear_check)
+    return None
+
+
 @app.route("/api/shifts/publish", methods=["POST"])
 def api_shifts_publish():
     """Admin publishes a shift.
