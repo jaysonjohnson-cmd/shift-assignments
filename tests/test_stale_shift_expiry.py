@@ -215,3 +215,69 @@ def test_purge_is_a_noop_when_nothing_is_stale(monkeypatch):
 
     assert main._purge_stale_shift_docs() == (0, 0, 0)
     assert deleted == []
+
+
+# --- orphaned shift docs -----------------------------------------------------
+# A clear can delete a snapshot but miss some of its docs. Those used to stay
+# forever: the purge only found docs through a snapshot that still existed.
+
+def _epoch_days_ago(days, hour=15):
+    d = datetime.datetime.now(CENTRAL).replace(
+        hour=hour, minute=0, second=0, microsecond=0) - datetime.timedelta(days=days)
+    return d.timestamp()
+
+
+def _orphan_world(monkeypatch, created_days_ago, snapshots=()):
+    deleted = []
+    docs = {
+        "shift_snapshot": list(snapshots),
+        "reviewer_shift": [{"id": "rs-orphan", "created_at": _epoch_days_ago(created_days_ago),
+                            "data": {"kind": "reviewer_shift", "shift_snapshot_id": "gone",
+                                     "rows": [{"jobId": "a"}, {"jobId": "b"}]}}],
+        "split_open": [{"id": "so-orphan", "created_at": _epoch_days_ago(created_days_ago),
+                        "data": {"kind": "split_open", "shift_snapshot_id": "gone"}}],
+    }
+    monkeypatch.setattr(main.roles, "list_docs_by_kind",
+                        lambda kind, force=False: docs.get(kind, []))
+    monkeypatch.setattr(main, "_try_delete", lambda did: deleted.append(did))
+    return deleted
+
+
+def test_purge_sweeps_docs_whose_snapshot_is_gone(monkeypatch):
+    deleted = _orphan_world(monkeypatch, created_days_ago=1)
+    assert main._purge_stale_shift_docs() == (0, 2, 0)
+    assert set(deleted) == {"rs-orphan", "so-orphan"}
+
+
+def test_purge_never_sweeps_todays_docs(monkeypatch):
+    """A read that misses today's live snapshot must not delete its work."""
+    deleted = _orphan_world(monkeypatch, created_days_ago=0)
+    assert main._purge_stale_shift_docs() == (0, 0, 0)
+    assert deleted == []
+
+
+def test_purge_keeps_older_docs_of_a_live_snapshot(monkeypatch):
+    deleted = _orphan_world(monkeypatch, created_days_ago=1,
+                            snapshots=[_snap("gone", _iso_days_ago(0))])
+    assert main._purge_stale_shift_docs() == (0, 0, 0)
+    assert deleted == []
+
+
+def test_purge_keeps_an_orphan_with_no_created_at(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(main.roles, "list_docs_by_kind", lambda kind, force=False: {
+        "reviewer_shift": [{"id": "rs-x", "data": {"kind": "reviewer_shift",
+                                                   "shift_snapshot_id": "gone", "rows": []}}],
+    }.get(kind, []))
+    monkeypatch.setattr(main, "_try_delete", lambda did: deleted.append(did))
+    assert main._purge_stale_shift_docs() == (0, 0, 0)
+    assert deleted == []
+
+
+def test_doc_created_date_reads_epoch_and_iso():
+    assert main._doc_created_local_date({"created_at": "2026-06-16T01:00:00+00:00"}) \
+        == datetime.date(2026, 6, 15)
+    assert main._doc_created_local_date({"created_at": 1781571600}) \
+        == datetime.datetime.fromtimestamp(1781571600, CENTRAL).date()
+    assert main._doc_created_local_date({}) is None
+    assert main._doc_created_local_date({"created_at": "junk"}) is None

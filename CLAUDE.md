@@ -496,6 +496,14 @@ previous day's snapshot, `reviewer_shift`, `completion` and `shift_closeout`
 docs. It's best-effort — a failed delete is logged and skipped rather than
 failing the publish.
 
+It also sweeps **orphans**: shift docs whose snapshot no longer exists (a
+clear deleted the snapshot but missed some of its docs). Those used to stay
+forever, since the purge only reached docs through a snapshot that still
+existed; on 2026-12-03 three `reviewer_shift` docs and 257 `split_open` docs
+had piled up that way. An orphan is only swept when its top-level
+`created_at` is on an earlier local day, so a read that misses today's live
+snapshot can never make today's work look orphaned; no `created_at`, no sweep.
+
 The deletes run on a background thread, paced at ~30/min. That's one Storage
 call per doc, and done inline it held the first publish of each day for minutes
 behind the 60 req/min limit. The stale docs are dropped from the warm cache up

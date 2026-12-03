@@ -2165,31 +2165,54 @@ def _purge_stale_shift_docs():
     """
     global _purge_running
     stale_ids = set()
+    snap_ids = set()
     rows = 0
     for doc in roles.list_docs_by_kind("shift_snapshot"):
+        snap_ids.add(doc.get("id"))
         if _is_stale_snapshot(doc.get("data") or {}):
             stale_ids.add(doc.get("id"))
     # The check-off log outlives shifts by design, so it ages out on its own
     # clock rather than with a stale snapshot.
     expired_logs = _expired_checkoff_log_docs()
-    if not stale_ids and not expired_logs:
-        return 0, 0, 0
+    today = datetime.datetime.now(_SHIFT_TZ).date()
+
+    def doomed(doc):
+        """Belongs to a stale shift, or is an orphan: its snapshot is gone
+        (a clear that deleted the snapshot but missed some of its docs) and
+        it was created on an earlier day. Orphans used to stay forever, since
+        only a snapshot that still existed led the purge to its docs — on
+        2026-12-03 three reviewer_shift docs from the day before sat with no
+        snapshot. The earlier-day rule is what makes this safe: a read that
+        misses today's live snapshot can't make today's docs look orphaned."""
+        sid = (doc.get("data") or {}).get("shift_snapshot_id")
+        if not sid:
+            return False
+        if sid in stale_ids:
+            return True
+        if sid in snap_ids:
+            return False
+        created = _doc_created_local_date(doc)
+        return created is not None and created < today
 
     queued = list(expired_logs)  # (kind, doc_id), deletion order
+    orphans = 0
     for doc in roles.list_docs_by_kind("reviewer_shift"):
         data = doc.get("data") or {}
-        if data.get("shift_snapshot_id") in stale_ids:
+        if doomed(doc):
             rows += len(data.get("rows") or [])
             queued.append(("reviewer_shift", doc.get("id")))
+            orphans += data.get("shift_snapshot_id") not in stale_ids
     comps = 0
     for doc in roles.list_docs_by_kind("completion"):
-        if ((doc.get("data") or {}).get("shift_snapshot_id")) in stale_ids:
+        if doomed(doc):
             queued.append(("completion", doc.get("id")))
             comps += 1
     for kind in ("shift_closeout", "split_open"):
         for doc in roles.list_docs_by_kind(kind):
-            if ((doc.get("data") or {}).get("shift_snapshot_id")) in stale_ids:
+            if doomed(doc):
                 queued.append((kind, doc.get("id")))
+    if not stale_ids and len(queued) == 0:
+        return 0, 0, 0
     for sid in stale_ids:
         queued.append(("shift_snapshot", sid))
 
@@ -2210,8 +2233,9 @@ def _purge_stale_shift_docs():
         try:
             _delete_docs_bg([doc_id for _, doc_id in queued])
             logging.info("purged stale shift docs: snapshots=%d rows=%d completions=%d "
-                         "checkoff_logs=%d",
-                         len(stale_ids), rows, comps, len(expired_logs))
+                         "checkoff_logs=%d orphaned_reviewer_shifts=%d total=%d",
+                         len(stale_ids), rows, comps, len(expired_logs), orphans,
+                         len(queued))
         finally:
             with _purge_lock:
                 _purge_running = False
@@ -2223,6 +2247,21 @@ def _purge_stale_shift_docs():
             _purge_running = False
         raise
     return len(stale_ids), rows, comps
+
+
+def _doc_created_local_date(doc):
+    """Local (Central) date a Storage doc was created, from its top-level
+    `created_at` (epoch seconds or ISO), else None."""
+    raw = (doc or {}).get("created_at")
+    if raw in (None, ""):
+        return None
+    try:
+        ts = datetime.datetime.fromtimestamp(float(raw), datetime.timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        ts = _parse_iso_utc(raw)
+        if ts is None:
+            return None
+    return ts.astimezone(_SHIFT_TZ).date()
 
 
 def _read_docs(kind, force=False, strict=False):
