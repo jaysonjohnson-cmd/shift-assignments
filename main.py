@@ -68,6 +68,7 @@ EXCLUSION_RULES = {
     "third_party_client": "Third-party clients (Menasha)",
     "pg_cso_personal_care": "P&G CSO – Personal Care Shelf Audit (PID 1636305)",
     "mytarget_shopper_insights": "myTarget Shopper Insights",
+    "shell_pricing_intelligence": "Shell Oil Products – Pricing Intelligence & Product Tracking Audits",
 }
 
 # Project IDs to exclude: every job in the project, whatever its name.
@@ -86,6 +87,9 @@ EXCLUDED_JOB_NAMES = {
     "Screener": "screener",  # Generic screener jobs - exclude all variants containing "Screener"
     "Talking Rain": "talking_rain",  # WHITE GLOVE - Sparkling Water; JID/PID changes weekly
     "myTarget Shopper Insights": "mytarget_shopper_insights",  # JID/PID changes weekly
+    # "Shell Oil Products - Pricing Intelligence & Product Tracking Audits";
+    # matched on the stem so a month/wave suffix or "and" for "&" still hits.
+    "Shell Oil Products - Pricing Intelligence": "shell_pricing_intelligence",
 }
 
 

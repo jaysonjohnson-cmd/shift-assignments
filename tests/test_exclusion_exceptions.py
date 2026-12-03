@@ -71,6 +71,13 @@ def test_each_exclusion_names_its_rule():
     assert main._exclusion_rules(_row("1", "Shelf - NON-VIDEO")) == set()
     assert main._exclusion_rules(
         _row("1", "MYTARGET Shopper Insights - Wk 45")) == {"mytarget_shopper_insights"}
+    assert main._exclusion_rules(_row(
+        "1", "Shell Oil Products - Pricing Intelligence & Product Tracking Audits")) \
+        == {"shell_pricing_intelligence"}
+    assert main._exclusion_rules(_row(
+        "1", "Shell Oil Products – Pricing Intelligence and Product Tracking Audits - Dec 2026")) \
+        == {"shell_pricing_intelligence"}
+    assert main._exclusion_rules(_row("1", "Shell Oil Products - Shelf Audit")) == set()
 
 
 def test_every_rule_used_is_one_settings_can_offer():
